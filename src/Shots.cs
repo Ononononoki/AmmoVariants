@@ -71,6 +71,7 @@ namespace AmmoVariants
 
         private static FieldInfo bsmPiercingArrows;
         private static FieldInfo bsmPierceNormal;
+        private static bool bsmFieldsChecked;
         private static bool burstSoundPending;
         internal const string SoundKey = "AmmoVariants.Sound";
         private static readonly AccessTools.FieldRef<Projectile, Character> OwnerRef = AccessTools.FieldRefAccess<Projectile, Character>("m_owner");
@@ -101,7 +102,8 @@ namespace AmmoVariants
 
         private static bool FindBsmFields()
         {
-            if (bsmPiercingArrows != null && bsmPierceNormal != null) return true;
+            if (bsmFieldsChecked) return bsmPiercingArrows != null && bsmPierceNormal != null;
+            bsmFieldsChecked = true;
 
             var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
             foreach (var asm in System.AppDomain.CurrentDomain.GetAssemblies())

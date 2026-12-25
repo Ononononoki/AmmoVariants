@@ -43,6 +43,8 @@ namespace AmmoVariants
         }
 
         private static readonly ConditionalWeakTable<Player, Slot> Slots = new ConditionalWeakTable<Player, Slot>();
+        internal static readonly ConditionalWeakTable<Projectile, YonduFlight> Instances = new ConditionalWeakTable<Projectile, YonduFlight>();
+        internal static bool AmmoGuardMissing { get; private set; }
         private static readonly AccessTools.FieldRef<Attack, Humanoid> Attacker =
             AccessTools.FieldRefAccess<Attack, Humanoid>("m_character");
         private static readonly AccessTools.FieldRef<Attack, ItemDrop.ItemData> SelectedAmmo =
@@ -90,9 +92,15 @@ namespace AmmoVariants
         {
             var code = new List<CodeInstruction>(instructions);
             var itemType = AccessTools.Field(typeof(ItemDrop.ItemData.SharedData), "m_itemType");
+            var shared = AccessTools.Field(typeof(ItemDrop.ItemData), "m_shared");
             int field = code.FindIndex(instruction => instruction.LoadsField(itemType));
-            if (field < 3 || code[field - 3].opcode != OpCodes.Ldarg_1 || code[field - 2].opcode != OpCodes.Ldind_Ref)
-                throw new InvalidOperationException("yondu ammo consumption guard could not find the selected ammo");
+            AmmoGuardMissing = field < 3 || code[field - 3].opcode != OpCodes.Ldarg_1
+                || code[field - 2].opcode != OpCodes.Ldind_Ref || !code[field - 1].LoadsField(shared);
+            if (AmmoGuardMissing)
+            {
+                Plugin.Log.LogError("yondu ammo guard could not find the selected ammo, yondu firing disabled");
+                return code;
+            }
 
             var next = code[field - 3];
             var ordinary = generator.DefineLabel();
@@ -110,9 +118,17 @@ namespace AmmoVariants
             return code;
         }
 
-        private static bool IsReusableAmmo(ItemDrop.ItemData ammo)
+        internal static bool IsReusableAmmo(ItemDrop.ItemData ammo)
         {
             return Items.KindOf(ammo) == Items.AmmoKind.Yondu;
+        }
+
+        // a stored durability above the maximum (an older version had more) counts as full
+        private static void ClampDurability(ItemDrop.ItemData ammo)
+        {
+            if (!IsReusableAmmo(ammo)) return;
+            float max = ammo.GetMaxDurability();
+            if (ammo.m_durability > max) ammo.m_durability = max;
         }
 
         private static bool Reserve(Attack attack, ItemDrop.ItemData ammo)
@@ -126,6 +142,7 @@ namespace AmmoVariants
                     : "Yondu Arrow is already being launched.");
                 return false;
             }
+            ClampDurability(ammo);
             if (ammo.m_durability < 1f)
             {
                 if (Plugin.LogCounters.Value) Plugin.Log.LogInfo("yondu launch blocked, durability " + ammo.m_durability.ToString("F0"));
@@ -158,6 +175,7 @@ namespace AmmoVariants
         private void Awake()
         {
             projectile = GetComponent<Projectile>();
+            if (projectile) Instances.Add(projectile, this);
             view = GetComponent<ZNetView>();
             if (view != null && view.IsValid())
                 view.Register<int, Vector3>(WhistleRpc, HearWhistle);

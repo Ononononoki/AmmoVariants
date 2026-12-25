@@ -7,6 +7,23 @@ namespace AmmoVariants
     [HarmonyPatch(typeof(Attack), "UseAmmo")]
     internal static class YonduAmmoUsePatch
     {
+        // only where the transpiler found other code: a Yondu arrow is never used up, it does not shoot then
+        private static bool Prefix(Humanoid ___m_character, ItemDrop.ItemData ___m_weapon, ref ItemDrop.ItemData ___m_ammoItem,
+            ref ItemDrop.ItemData __0, ref bool __result)
+        {
+            if (!YonduFlight.AmmoGuardMissing) return true;
+            var type = ___m_weapon.m_shared.m_ammoType;
+            if (string.IsNullOrWhiteSpace(type)) return true;
+            var inventory = ___m_character.GetInventory();
+            var ammo = ___m_character.GetAmmoItem();
+            if (ammo == null || ammo.m_shared.m_ammoType != type || !inventory.ContainsItem(ammo))
+                ammo = inventory.GetAmmoItem(type, null);
+            if (!YonduFlight.IsReusableAmmo(ammo)) return true;
+            ___m_ammoItem = __0 = null;
+            __result = false;
+            return false;
+        }
+
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, System.Reflection.Emit.ILGenerator generator)
         {
             return YonduFlight.GuardAmmo(instructions, generator);
@@ -144,8 +161,7 @@ namespace AmmoVariants
     {
         private static bool Prefix(Projectile __instance)
         {
-            var yondu = __instance.GetComponent<YonduFlight>();
-            if (yondu != null)
+            if (YonduFlight.Instances.TryGetValue(__instance, out var yondu) && yondu)
             {
                 yondu.Tick();
                 return false;

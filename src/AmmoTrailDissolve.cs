@@ -31,7 +31,10 @@ namespace AmmoVariants
         private const float LightningWobble = 0.035f;
         private readonly float[] lengths = new float[AmmoVisuals.MaximumPathPoints];
         private readonly float[] stamps = new float[AmmoVisuals.MaximumPathPoints];
-        private GradientAlphaKey[] alphas;
+        private GradientAlphaKey[] alphas, dissolveKeys, edgeKeys;
+        private GradientAlphaKey[] goldKeys;
+        private Gradient glowGradient, edgeGradient;
+        private GradientColorKey[] glowColors, edgeColors;
         private float opacity;
         private const int GoldFadeKeys = 8;
 
@@ -60,6 +63,12 @@ namespace AmmoVariants
             glow.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             glow.receiveShadows = false;
             var tint = source.startColor;
+            if (!energy)
+            {
+                glowGradient = gradient;
+                glowColors = gradient.colorKeys;
+                goldKeys = new GradientAlphaKey[GoldFadeKeys];
+            }
             if (!energy && Mathf.Max(tint.r,Mathf.Max(tint.g,tint.b)) < AmmoPalette.DarkThreshold)
             {
                 glow.sharedMaterial = AmmoPalette.DarkMaterial();
@@ -68,6 +77,8 @@ namespace AmmoVariants
                 edge = border.AddComponent<LineRenderer>(); edge.useWorldSpace = true; edge.alignment = LineAlignment.View;
                 edge.startWidth = glow.startWidth * AmmoPalette.EdgeWidthShare; edge.endWidth = glow.endWidth * AmmoPalette.EdgeWidthShare;
                 edge.sharedMaterial = AmmoPalette.DarkMaterial();
+                edgeGradient = new Gradient();
+                edgeColors = new[] { new GradientColorKey(AmmoPalette.EdgeColor,0f), new GradientColorKey(AmmoPalette.EdgeColor,1f) };
                 edge.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; edge.receiveShadows = false;
             }
             if (energy)
@@ -111,7 +122,12 @@ namespace AmmoVariants
             points = new Vector3[count];
             distances = new float[count];
             if (energy) trail.GetPositions(points);
-            else { glow.GetPositions(points); alphas = glow.colorGradient.alphaKeys; }
+            else
+            {
+                glow.GetPositions(points);
+                alphas = glowGradient.alphaKeys;
+                dissolveKeys = new GradientAlphaKey[alphas.Length];
+            }
             for (int i = 1; i < count; i++) distances[i] = distances[i - 1] + Vector3.Distance(points[i - 1], points[i]);
             if (lightning != null)
             {
@@ -166,7 +182,7 @@ namespace AmmoVariants
             }
             lengths[0] = 0f;
             for (int i = 1; i < count; i++) lengths[i] = lengths[i - 1] + Vector3.Distance(buffer[i - 1], buffer[i]);
-            var keys = new GradientAlphaKey[GoldFadeKeys];
+            var keys = goldKeys;
             int point = 1;
             for (int i = 0; i < keys.Length; i++)
             {
@@ -177,19 +193,20 @@ namespace AmmoVariants
                 float stamp = Mathf.Lerp(stamps[point - 1], stamps[point], span > 0f ? (distance - lengths[point - 1]) / span : 1f);
                 keys[i] = new GradientAlphaKey(opacity * EnergyAlpha(Time.time - stamp) * Mathf.Lerp(1f,0.75f,fraction), fraction);
             }
-            var gradient = glow.colorGradient; gradient.SetKeys(trail.colorGradient.colorKeys, keys); glow.colorGradient = gradient;
+            glowGradient.SetKeys(glowColors, keys); glow.colorGradient = glowGradient;
             glow.positionCount = count;
             glow.SetPositions(buffer);
-            RenderEdge(buffer);
+            RenderEdge(buffer, keys);
         }
 
-        private void RenderEdge(Vector3[] positions)
+        private void RenderEdge(Vector3[] positions, GradientAlphaKey[] keys)
         {
             if (edge == null) return;
-            var gradient = new Gradient();
-            gradient.SetKeys(new[] { new GradientColorKey(AmmoPalette.EdgeColor,0f),new GradientColorKey(AmmoPalette.EdgeColor,1f) },
-                System.Array.ConvertAll(glow.colorGradient.alphaKeys,key=>new GradientAlphaKey(key.alpha * AmmoPalette.EdgeOpacity,key.time)));
-            edge.colorGradient = gradient; edge.positionCount = glow.positionCount; edge.SetPositions(positions);
+            if (edgeKeys == null || edgeKeys.Length != keys.Length) edgeKeys = new GradientAlphaKey[keys.Length];
+            for (int i = 0; i < keys.Length; i++)
+                edgeKeys[i] = new GradientAlphaKey(keys[i].alpha * AmmoPalette.EdgeOpacity, keys[i].time);
+            edgeGradient.SetKeys(edgeColors, edgeKeys);
+            edge.colorGradient = edgeGradient; edge.positionCount = glow.positionCount; edge.SetPositions(positions);
         }
 
         private void RenderEnergy()
@@ -246,15 +263,15 @@ namespace AmmoVariants
         {
             if (points == null || points.Length < 2 || alphas == null) return;
             float front = Mathf.Clamp01(fraction) * (1f + AmmoVisuals.ImpactFeather);
-            var keys = new GradientAlphaKey[alphas.Length];
+            var keys = dissolveKeys;
             for (int i = 0; i < keys.Length; i++)
             {
                 float progress = Mathf.Clamp01((front - alphas[i].time) / AmmoVisuals.ImpactFeather);
                 keys[i] = new GradientAlphaKey(alphas[i].alpha * (1f - progress * progress * (3f - 2f * progress)), alphas[i].time);
             }
-            var gradient = glow.colorGradient; gradient.SetKeys(gradient.colorKeys,keys); glow.colorGradient = gradient;
-            if (lightning != null) { lightning.positionCount = sparks.Length; lightning.SetPositions(sparks); lightning.colorGradient = gradient; }
-            RenderEdge(points);
+            glowGradient.SetKeys(glowColors, keys); glow.colorGradient = glowGradient;
+            if (lightning != null) { lightning.positionCount = sparks.Length; lightning.SetPositions(sparks); lightning.colorGradient = glowGradient; }
+            RenderEdge(points, keys);
         }
 
         private void LateUpdate()

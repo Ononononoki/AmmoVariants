@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
 
@@ -10,9 +11,8 @@ namespace AmmoVariants
         private Renderer original;
         private bool originalEnabled;
 
-        internal void Refresh(WeaponLoadState state, ItemDrop.ItemData ammo)
+        internal void Refresh(WeaponLoadState state, ItemDrop.ItemData ammo, Items.AmmoKind kind)
         {
-            var kind = Items.KindOf(ammo);
             if (kind == Items.AmmoKind.None)
             {
                 if (visual != null) { visual.SetActive(false); Destroy(visual); }
@@ -93,24 +93,34 @@ namespace AmmoVariants
     {
         private static readonly AccessTools.FieldRef<WeaponLoadState, Player> Owner = AccessTools.FieldRefAccess<WeaponLoadState, Player>("m_owner");
         private static readonly System.Collections.Generic.HashSet<string> Skipped = new System.Collections.Generic.HashSet<string>();
+        private static readonly ConditionalWeakTable<WeaponLoadState, AmmoLoadedVisual> Visuals =
+            new ConditionalWeakTable<WeaponLoadState, AmmoLoadedVisual>();
 
         private static void Postfix(WeaponLoadState __instance)
         {
             var player = Owner(__instance);
             if (player == null || __instance.m_loaded == null) return;
             var ammo = player.GetAmmoItem();
+            var kind = Items.KindOf(ammo);
             // the equipped ammo shows only on a weapon that shoots it, not on the grappling hook's loaded bolt
-            var weapon = player.GetCurrentWeapon();
-            if (ammo != null && (weapon == null || weapon.m_shared.m_ammoType != ammo.m_shared.m_ammoType))
+            if (kind != Items.AmmoKind.None)
             {
-                if (Plugin.LogCounters.Value && Items.KindOf(ammo) != Items.AmmoKind.None && Skipped.Add(weapon?.m_shared.m_name ?? ""))
-                    Plugin.Log.LogInfo($"loaded variant model skipped on {weapon?.m_shared.m_name}, it shoots '{weapon?.m_shared.m_ammoType}', the ammo is '{ammo.m_shared.m_ammoType}'");
-                ammo = null;
+                var weapon = player.GetCurrentWeapon();
+                if (weapon == null || weapon.m_shared.m_ammoType != ammo.m_shared.m_ammoType)
+                {
+                    if (Plugin.LogCounters.Value && Skipped.Add(weapon?.m_shared.m_name ?? ""))
+                        Plugin.Log.LogInfo($"loaded variant model skipped on {weapon?.m_shared.m_name}, it shoots '{weapon?.m_shared.m_ammoType}', the ammo is '{ammo.m_shared.m_ammoType}'");
+                    kind = Items.AmmoKind.None;
+                }
             }
-            var component = __instance.GetComponent<AmmoLoadedVisual>();
-            if (component == null && Items.KindOf(ammo) == Items.AmmoKind.None) return;
-            if (component == null) component = __instance.gameObject.AddComponent<AmmoLoadedVisual>();
-            component.Refresh(__instance, ammo);
+            if (!Visuals.TryGetValue(__instance, out var component) || !component)
+            {
+                if (kind == Items.AmmoKind.None) return;
+                Visuals.Remove(__instance);
+                component = __instance.gameObject.AddComponent<AmmoLoadedVisual>();
+                Visuals.Add(__instance, component);
+            }
+            component.Refresh(__instance, ammo, kind);
         }
     }
 }
